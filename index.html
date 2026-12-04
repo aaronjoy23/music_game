@@ -1,0 +1,446 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Melody Maker – Morning Lanterns</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #f5f1e6; }
+  body { display: flex; align-items: center; justify-content: center; }
+  canvas { max-width: 100vw; max-height: 100vh; touch-action: none; }
+</style>
+</head>
+<body>
+<canvas id="c" width="1100" height="680"></canvas>
+<script>
+// Melody Maker – browser version of music_game.py.
+// Copyright (c) 2026 aaronjoy23. All rights reserved.
+"use strict";
+
+const SR = 32000;
+const BPM = 96, BEAT = 60 / BPM, BAR_BEATS = 4;
+
+// ------------------------------------------------------------ the song
+const NOTE_INDEX = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
+const LETTERS = "CDEFGAB";
+const midi = n => 12 * (+n[1] + 1) + NOTE_INDEX[n[0]];
+const freq = m => 440 * 2 ** ((m - 69) / 12);
+
+const VERSE = [
+  [["E4",1],["G4",1],["C5",2]],
+  [["A4",1],["C5",1],["E5",1],["C5",1]],
+  [["A4",2],["F4",1],["A4",1]],
+  [["G4",1.5],["F4",.5],["E4",1],["D4",1]],
+  [["E4",1],["G4",1],["C5",1],["E5",1]],
+  [["D5",1],["C5",1],["A4",2]],
+  [["F4",1],["A4",1],["C5",1],["A4",1]],
+  [["G4",4]],
+];
+const VERSE_CHORDS = ["C","Am","F","G","C","Am","F","G"];
+const VERSE2 = VERSE.slice(0, 7).concat([[["G4",1],["B4",1],["D5",1],["G4",1]]]);
+
+const CHORUS = [
+  [["C5",1],["A4",.5],["C5",.5],["F5",2]],
+  [["D5",1],["B4",.5],["D5",.5],["G5",2]],
+  [["E5",1],["D5",1],["B4",1],["G4",1]],
+  [["A4",1.5],["B4",.5],["C5",2]],
+  [["F5",1],["E5",1],["D5",1],["C5",1]],
+  [["B4",1],["D5",1],["G5",2]],
+  [["E5",1],["D5",1],["C5",1],["G4",1]],
+  [["C5",4]],
+];
+const CHORUS_CHORDS = ["F","G","Em","Am","F","G","C","C"];
+const CHORUS2 = CHORUS.slice(0, 7).concat([[["C5",1],["E5",1],["G5",2]]]);
+
+const BRIDGE = [
+  [["A4",.5],["C5",.5],["E5",.5],["A5",.5],["G5",2]],
+  [["F5",1],["C5",1],["A4",2]],
+  [["G4",.5],["C5",.5],["E5",.5],["G5",.5],["E5",2]],
+  [["D5",1.5],["B4",.5],["G4",2]],
+  [["F4",1],["A4",1],["D5",2]],
+  [["E5",1],["G5",1],["B4",2]],
+  [["A4",1],["C5",1],["F5",1],["E5",1]],
+  [["D5",3],["G4",1]],
+];
+const BRIDGE_CHORDS = ["Am","F","C","G","Dm","Em","F","G"];
+
+const OUTRO = VERSE.slice(0, 4).concat([
+  [["E5",2],["D5",2]],
+  [["C5",2],["G4",2]],
+  [["E4",2],["D4",2]],
+  [["C4",4]],
+]);
+const OUTRO_CHORDS = ["C","Am","F","G","F","G","C","C"];
+
+const FORM = [
+  ["Verse 1", VERSE, VERSE_CHORDS],
+  ["Verse 2", VERSE2, VERSE_CHORDS],
+  ["Chorus", CHORUS, CHORUS_CHORDS],
+  ["Verse 3", VERSE, VERSE_CHORDS],
+  ["Chorus", CHORUS2, CHORUS_CHORDS],
+  ["Bridge", BRIDGE, BRIDGE_CHORDS],
+  ["Bridge", BRIDGE, BRIDGE_CHORDS],
+  ["Chorus", CHORUS, CHORUS_CHORDS],
+  ["Outro", OUTRO, OUTRO_CHORDS],
+];
+const CHORD_ROOTS  = { C:"C2", Am:"A1", F:"F1", G:"G1", Em:"E2", Dm:"D2" };
+const CHORD_FIFTHS = { C:"G2", Am:"E2", F:"C2", G:"D2", Em:"B2", Dm:"A2" };
+
+function buildSong() {
+  const melody = [], bass = [], bars = [];
+  let barNo = 0;
+  for (const [section, melBars, chords] of FORM) {
+    melBars.forEach((bar, i) => {
+      const chord = chords[i], start = barNo * BAR_BEATS, notes = [];
+      let t = start;
+      for (const [name, beats] of bar) {
+        const n = { name, midi: midi(name), start: t, beats };
+        melody.push(n); notes.push(n); t += beats;
+      }
+      const r = midi(CHORD_ROOTS[chord]), f = midi(CHORD_FIFTHS[chord]);
+      [r, f, r + 12, f].forEach((m, k) => bass.push({ midi: m, start: start + k, beats: 1 }));
+      bars.push({ chord, notes, section: i === 0 ? section : null });
+      barNo++;
+    });
+  }
+  return { melody, bass, bars };
+}
+
+// ------------------------------------------------------------ synthesis
+function envelope(n, attack, decay) {
+  const env = new Float32Array(n);
+  const a = Math.max(1, Math.floor(attack * SR));
+  const r = Math.min(n, Math.floor(0.03 * SR));
+  for (let i = 0; i < n; i++) {
+    let e = Math.exp(-i / SR * decay);
+    if (i < a) e *= i / a;
+    if (i >= n - r) e *= (n - 1 - i) / r;
+    env[i] = e;
+  }
+  return env;
+}
+const TAU = 2 * Math.PI;
+let seed = 1;
+const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+const gauss = () => Math.sqrt(-2 * Math.log(rand() + 1e-12)) * Math.cos(TAU * rand());
+
+function tonePiano(f, n) {
+  const env = envelope(n, .005, 2.5), out = new Float32Array(n);
+  const H = [[1,1],[2,.6],[3,.3],[4,.2],[5,.1]];
+  for (let i = 0; i < n; i++) {
+    const p = TAU * f * i / SR; let w = 0;
+    for (const [h, a] of H) w += Math.sin(p * h) * a / h;
+    out[i] = w * env[i];
+  }
+  return out;
+}
+function toneFlute(f, n) {
+  const env = envelope(n, .06, .3), out = new Float32Array(n);
+  let ph = 0;
+  for (let i = 0; i < n; i++) {
+    const t = i / SR;
+    const vib = 1 + 0.004 * Math.sin(TAU * 5.5 * t) * Math.min(1, t * 3);
+    ph += TAU * f * vib / SR;
+    const w = Math.sin(ph) + .25 * Math.sin(2 * ph) + .08 * Math.sin(3 * ph) + .02 * gauss();
+    out[i] = w * env[i];
+  }
+  return out;
+}
+function toneSynth(f, n) {
+  const env = envelope(n, .01, 1.2), out = new Float32Array(n);
+  const maxH = Math.min(11, Math.floor(SR / 2 / (f * 1.006)));
+  for (let i = 0; i < n; i++) {
+    const p1 = TAU * f * i / SR, p2 = p1 * 1.006; let w = 0;
+    for (let h = 1; h <= maxH; h++) w += (Math.sin(p1 * h) + Math.sin(p2 * h)) / h;
+    out[i] = .55 * w * env[i];
+  }
+  return out;
+}
+function toneBass(f, n) {
+  const env = envelope(n, .008, 3.0), out = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const p = TAU * f * i / SR;
+    out[i] = Math.tanh(1.5 * (Math.sin(p) + .35 * Math.sin(2 * p))) * env[i];
+  }
+  return out;
+}
+function render(notes, tone, total, gain, legato) {
+  const out = new Float32Array(total);
+  for (const nt of notes) {
+    const s = Math.floor(nt.start * BEAT * SR);
+    const n = Math.floor(nt.beats * BEAT * SR * legato);
+    const seg = tone(freq(nt.midi), n);
+    for (let i = 0; i < n && s + i < total; i++) out[s + i] += seg[i] * gain;
+  }
+  return out;
+}
+function renderDrums(totalBeats, total, gain) {
+  const out = new Float32Array(total);
+  const kn = Math.floor(.25 * SR), hn = Math.floor(.06 * SR);
+  const kick = new Float32Array(kn), hat = new Float32Array(hn);
+  for (let i = 0; i < kn; i++) {
+    const t = i / SR;
+    kick[i] = Math.sin(TAU * (50 + 90 * Math.exp(-t * 30)) * t) * Math.exp(-t * 14);
+  }
+  let prev = 0;
+  for (let i = 0; i < hn; i++) {
+    const v = gauss() * Math.exp(-i / SR * 70);
+    hat[i] = v - prev; prev = v;
+  }
+  const add = (src, s, g) => { for (let i = 0; i < src.length && s + i < total; i++) out[s + i] += src[i] * g * gain; };
+  for (let b = 0; b < totalBeats; b++) {
+    if (b % 2 === 0) add(kick, Math.floor(b * BEAT * SR), .8);
+    add(hat, Math.floor(b * BEAT * SR), .2);
+    add(hat, Math.floor((b + .5) * BEAT * SR), .12);
+  }
+  return out;
+}
+
+// ------------------------------------------------------------ setup
+const cv = document.getElementById("c"), g = cv.getContext("2d");
+const W = 1100, H = 680;
+const BG = "#f5f1e6", INK = "#23232d", ACCENT = "#d65a3c", SOFT = "#c8c3b4", PANEL = "#fffcf4";
+const FONT = "Helvetica, Arial, sans-serif";
+
+const { melody, bass, bars } = buildSong();
+const totalBeats = bars.length * BAR_BEATS;
+const songLen = totalBeats * BEAT;
+const total = Math.floor((songLen + 1.5) * SR);
+const instruments = [["Piano", tonePiano, .30, .95], ["Flute", toneFlute, .32, .92], ["Synth", toneSynth, .13, .85]];
+
+let tracks = null;           // Float32Arrays: 3 melody, bass, drums
+let ctx = null, buffers = null, sources = [], gains = [];
+let state = "loading";       // loading | stopped | playing | paused
+let startTime = 0, pausedAt = 0;
+let inst = 0, bassVal = .6, dragging = false;
+let score = 0, streak = 0, judged = new Set();
+let feedback = "", feedbackT = 0;
+
+function drawLoading(msg) {
+  g.fillStyle = BG; g.fillRect(0, 0, W, H);
+  g.fillStyle = INK; g.font = `bold 34px ${FONT}`; g.textAlign = "center"; g.textBaseline = "middle";
+  g.fillText(msg, W / 2, H / 2);
+}
+drawLoading("Composing & synthesizing the song...");
+
+// synthesize one track per frame so the page stays responsive
+const jobs = [
+  ...instruments.map(([, fn, gain, legato]) => () => render(melody, fn, total, gain, legato)),
+  () => render(bass, toneBass, total, .55, .9),
+  () => renderDrums(totalBeats, total, .45),
+];
+const done = [];
+function nextJob() {
+  if (done.length < jobs.length) {
+    drawLoading(`Composing & synthesizing the song... ${done.length}/${jobs.length}`);
+    setTimeout(() => { done.push(jobs[done.length]()); nextJob(); }, 30);
+  } else {
+    tracks = done.map(x => { for (let i = 0; i < x.length; i++) x[i] = Math.max(-1, Math.min(1, x[i])); return x; });
+    state = "stopped";
+    requestAnimationFrame(frame);
+  }
+}
+nextJob();
+
+// ------------------------------------------------------------ audio control
+function ensureAudio() {
+  if (ctx) return;
+  ctx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: SR });
+  buffers = tracks.map(t => { const b = ctx.createBuffer(1, t.length, SR); b.getChannelData(0).set(t); return b; });
+  gains = buffers.map(() => { const gn = ctx.createGain(); gn.connect(ctx.destination); return gn; });
+}
+function songTime() { return state === "playing" ? ctx.currentTime - startTime : pausedAt; }
+function applyMix() {
+  if (!ctx) return;
+  for (let i = 0; i < 3; i++) gains[i].gain.setTargetAtTime(i === inst ? 1 : 0, ctx.currentTime, .01);
+  gains[3].gain.setTargetAtTime(bassVal, ctx.currentTime, .01);
+  gains[4].gain.value = .8;
+}
+function playPause() {
+  if (state === "loading") return;
+  ensureAudio();
+  if (state === "stopped") {
+    ctx.resume();
+    sources = buffers.map((b, i) => { const s = ctx.createBufferSource(); s.buffer = b; s.connect(gains[i]); return s; });
+    const t0 = ctx.currentTime + .05;
+    sources.forEach(s => s.start(t0));
+    startTime = t0; state = "playing"; judged.clear(); score = 0; streak = 0;
+  } else if (state === "playing") {
+    pausedAt = songTime(); ctx.suspend(); state = "paused";
+  } else {
+    ctx.resume(); startTime = ctx.currentTime - pausedAt; state = "playing";
+  }
+  applyMix();
+}
+function stop() {
+  sources.forEach(s => { try { s.stop(); } catch (e) {} });
+  sources = [];
+  if (ctx) ctx.resume();
+  state = state === "loading" ? state : "stopped"; pausedAt = 0;
+}
+function tap() {
+  if (state !== "playing") return;
+  const now = songTime() / BEAT;
+  let best = null;
+  melody.forEach((n, i) => {
+    const d = Math.abs(n.start - now);
+    if (!judged.has(i) && d < .5 && (!best || d < best[0])) best = [d, i];
+  });
+  if (!best) { streak = 0; feedback = "Miss"; }
+  else {
+    const [d, i] = best; judged.add(i);
+    if (d < .12) { streak++; score += 100 + 10 * streak; feedback = "Perfect!"; }
+    else if (d < .3) { streak++; score += 50; feedback = "Good"; }
+    else { streak = 0; feedback = melody[i].start < now ? "Late" : "Early"; }
+  }
+  feedbackT = performance.now();
+}
+
+// ------------------------------------------------------------ UI
+const btnPlay = { x: 40, y: 600, w: 120, h: 46, label: "Play" };
+const btnStop = { x: 175, y: 600, w: 100, h: 46, label: "Stop" };
+const instBtns = instruments.map(([n], i) => ({ x: 330 + i * 115, y: 600, w: 105, h: 46, label: n }));
+const slider = { x: 720, y: 618, w: 300, h: 10 };
+let mouse = { x: -1, y: -1 };
+const inside = (r, p) => p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h;
+
+function rr(x, y, w, h, r) { g.beginPath(); g.roundRect(x, y, w, h, r); }
+function drawButton(b, active) {
+  const hover = inside(b, mouse);
+  rr(b.x, b.y, b.w, b.h, 8);
+  g.fillStyle = active ? ACCENT : hover ? "#e1dac8" : PANEL; g.fill();
+  g.lineWidth = 2; g.strokeStyle = INK; g.stroke();
+  g.fillStyle = active ? "#fff" : INK; g.font = `18px ${FONT}`;
+  g.textAlign = "center"; g.textBaseline = "middle";
+  g.fillText(b.label, b.x + b.w / 2, b.y + b.h / 2);
+}
+function line(x1, y1, x2, y2, w, c) {
+  g.beginPath(); g.moveTo(x1, y1); g.lineTo(x2, y2); g.lineWidth = w; g.strokeStyle = c; g.stroke();
+}
+function text(s, x, y, font, color, align = "left", base = "top") {
+  g.font = font; g.fillStyle = color; g.textAlign = align; g.textBaseline = base; g.fillText(s, x, y);
+}
+
+// ------------------------------------------------------------ sheet music
+const BARS_PER_LINE = 4, GAP = 12;
+const step = name => (+name[1] - 4) * 7 + LETTERS.indexOf(name[0]) - 2;
+
+function drawStaffLine(firstBar, top, x0, width, beatNow) {
+  const bottom = top + 4 * GAP;
+  for (let i = 0; i < 5; i++) line(x0, top + i * GAP, x0 + width, top + i * GAP, 1, INK);
+  text("\u{1D11E}", x0 + 22, top + 2 * GAP + 4, `64px "Apple Symbols","Segoe UI Symbol","Noto Music","DejaVu Sans",serif`, INK, "center", "middle");
+  if (firstBar === 0) {
+    text("4", x0 + 52, top + GAP, `bold 15px ${FONT}`, INK, "center", "middle");
+    text("4", x0 + 52, top + 3 * GAP, `bold 15px ${FONT}`, INK, "center", "middle");
+  }
+  const startX = x0 + 70, barW = (x0 + width - startX) / BARS_PER_LINE;
+  for (let j = 0; j < BARS_PER_LINE; j++) {
+    const b = firstBar + j;
+    if (b >= bars.length) break;
+    const bx = startX + j * barW, bar = bars[b], endX = bx + barW;
+    line(endX, top, endX, bottom, b === bars.length - 1 ? 4 : 1, INK);
+    text(String(b + 1), bx + 2, top - 34, `15px ${FONT}`, "#828282");
+    text(bar.chord, bx + 24, top - 34, `15px ${FONT}`, ACCENT);
+    if (bar.section) text(bar.section, bx + 2, top - 56, `15px ${FONT}`, INK);
+    const barStart = b * BAR_BEATS;
+    if (barStart <= beatNow && beatNow < barStart + BAR_BEATS) {
+      const px = bx + 10 + (beatNow - barStart) / BAR_BEATS * (barW - 20);
+      line(px, top - 14, px, bottom + 14, 2, ACCENT);
+    }
+    for (const nt of bar.notes) {
+      const nx = bx + 16 + (nt.start - barStart) / BAR_BEATS * (barW - 24);
+      const playing = nt.start <= beatNow && beatNow < nt.start + nt.beats;
+      drawNote(nt, nx, bottom, playing);
+    }
+  }
+}
+function drawNote(nt, x, bottom, playing) {
+  const s = step(nt.name), y = bottom - s * GAP / 2, color = playing ? ACCENT : INK;
+  for (let ls = -2; ls >= s; ls -= 2) line(x - 11, bottom - ls * GAP / 2, x + 11, bottom - ls * GAP / 2, 1, INK);
+  for (let ls = 10; ls <= s; ls += 2) line(x - 11, bottom - ls * GAP / 2, x + 11, bottom - ls * GAP / 2, 1, INK);
+  const beats = nt.beats;
+  g.beginPath(); g.ellipse(x, y, 7.5, 5.5, 0, 0, TAU);
+  if (beats >= 2) { g.lineWidth = 2; g.strokeStyle = color; g.stroke(); }
+  else { g.fillStyle = color; g.fill(); }
+  if (beats === 1.5 || beats === 3) {
+    g.beginPath(); g.arc(x + 12, y - (s % 2 ? 0 : 3), 2, 0, TAU); g.fillStyle = color; g.fill();
+  }
+  if (beats < 4) {
+    if (s >= 4) {
+      line(x - 7, y, x - 7, y + 3.3 * GAP, 2, color);
+      if (beats === .5) line(x - 7, y + 3.3 * GAP, x + 2, y + 2.3 * GAP, 2, color);
+    } else {
+      line(x + 7, y, x + 7, y - 3.3 * GAP, 2, color);
+      if (beats === .5) line(x + 7, y - 3.3 * GAP, x + 15, y - 2.3 * GAP, 2, color);
+    }
+  }
+}
+
+// ------------------------------------------------------------ main loop
+function frame() {
+  if (state === "playing") { applyMix(); if (songTime() > songLen + 1) stop(); }
+  const t = Math.max(0, songTime());
+  const beatNow = state !== "stopped" ? t / BEAT : -1;
+
+  g.fillStyle = BG; g.fillRect(0, 0, W, H);
+  text("Morning Lanterns", 40, 22, `bold 34px ${FONT}`, INK);
+  text("Original song in C major  ·  96 BPM  ·  72 bars  ·  melody on treble staff", 42, 64, `15px ${FONT}`, "#6e6e6e");
+
+  rr(25, 95, W - 50, 470, 12); g.fillStyle = PANEL; g.fill();
+  const curBar = Math.max(0, Math.floor(beatNow / BAR_BEATS));
+  const line0 = Math.floor(curBar / BARS_PER_LINE) * BARS_PER_LINE;
+  for (let k = 0; k < 3; k++) {
+    const fb = line0 + k * BARS_PER_LINE;
+    if (fb < bars.length) drawStaffLine(fb, 170 + k * 140, 45, W - 90, beatNow);
+  }
+
+  const mmss = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+  text(`${mmss(t)} / ${mmss(songLen)}   Bar ${Math.min(curBar + 1, bars.length)}/${bars.length}`, W - 330, 30, `18px ${FONT}`, INK);
+  text(`Score ${score}   Streak ${streak}`, W - 330, 56, `18px ${FONT}`, ACCENT);
+  if (feedback && performance.now() - feedbackT < 600)
+    text(feedback, W / 2, 40, `bold 34px ${FONT}`, ACCENT, "center", "middle");
+  g.fillStyle = ACCENT; g.fillRect(25, 568, (W - 50) * Math.min(1, t / songLen), 4);
+
+  btnPlay.label = state === "playing" ? "Pause" : "Play";
+  drawButton(btnPlay); drawButton(btnStop);
+  instBtns.forEach((b, i) => drawButton(b, i === inst));
+  text(`Bass strength: ${Math.round(bassVal * 100)}%`, 720, 588, `18px ${FONT}`, INK);
+  rr(slider.x, slider.y, slider.w, slider.h, 5); g.fillStyle = SOFT; g.fill();
+  rr(slider.x, slider.y, slider.w * bassVal, slider.h, 5); g.fillStyle = ACCENT; g.fill();
+  g.beginPath(); g.arc(slider.x + slider.w * bassVal, slider.y + slider.h / 2, 11, 0, TAU); g.fillStyle = INK; g.fill();
+  text("SPACE: tap each melody note   P: play/pause   S: stop   1/2/3: instrument", 40, 652, `15px ${FONT}`, "#787878");
+
+  requestAnimationFrame(frame);
+}
+
+// ------------------------------------------------------------ input
+function toCanvas(e) {
+  const r = cv.getBoundingClientRect();
+  return { x: (e.clientX - r.left) * W / r.width, y: (e.clientY - r.top) * H / r.height };
+}
+function setSlider(p) { bassVal = Math.min(1, Math.max(0, (p.x - slider.x) / slider.w)); applyMix(); }
+cv.addEventListener("pointerdown", e => {
+  const p = toCanvas(e); mouse = p;
+  if (p.x >= slider.x && p.x <= slider.x + slider.w && p.y >= slider.y - 10 && p.y <= slider.y + slider.h + 10) {
+    dragging = true; cv.setPointerCapture(e.pointerId); setSlider(p); return;
+  }
+  if (inside(btnPlay, p)) playPause();
+  else if (inside(btnStop, p)) stop();
+  else {
+    const hit = instBtns.findIndex(b => inside(b, p));
+    if (hit >= 0) { inst = hit; applyMix(); }
+    else tap();        // tap anywhere else (handy on phones/tablets)
+  }
+});
+cv.addEventListener("pointermove", e => { mouse = toCanvas(e); if (dragging) setSlider(mouse); });
+cv.addEventListener("pointerup", () => { dragging = false; });
+window.addEventListener("keydown", e => {
+  if (e.repeat) return;
+  if (e.code === "Space") { e.preventDefault(); tap(); }
+  else if (e.key === "p" || e.key === "P") playPause();
+  else if (e.key === "s" || e.key === "S") stop();
+  else if (["1", "2", "3"].includes(e.key)) { inst = +e.key - 1; applyMix(); }
+});
+</script>
+</body>
+</html>
